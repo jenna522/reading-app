@@ -1,15 +1,15 @@
 /*
- * dict.js — 한국어 뜻 / 영어 정의 / 발음 조회
+ * dict.js — 한국어 뜻 / 해석 조회와 발음 듣기
  * 외부 무료 API를 브라우저에서 직접 호출하고, 결과는 localStorage에 캐시한다.
  *  - 한국어 번역: Google translate gtx 엔드포인트 (실패 시 MyMemory로 보조 시도)
- *  - 영어 정의·발음: Datamuse (api.dictionaryapi.dev는 서버 요청에서 Cloudflare 챌린지가 떠서 사용하지 않음)
  *  - 발음 듣기: Web Speech API (speechSynthesis)
  */
 (function () {
   'use strict';
 
-  var CACHE_KEY = 'bookmark.dict.v1';
+  var CACHE_KEY = 'bookmark.dict.v2';
   var MAX_CACHE = 400;
+  var PHRASE_LIMIT = 1000; // 번역 API에 보낼 수 있는 최대 글자 수 (URL 길이 한도)
   var memCache = null;
 
   function loadCache() {
@@ -29,7 +29,6 @@
       var c = loadCache();
       var keys = Object.keys(c);
       if (keys.length > MAX_CACHE) {
-        // 먼저 들어온 것부터 조금 지운다
         for (var i = 0; i < keys.length - MAX_CACHE + 20; i++) delete c[keys[i]];
       }
       localStorage.setItem(CACHE_KEY, JSON.stringify(c));
@@ -97,132 +96,27 @@
     });
   }
 
-  /* ── 영어 정의 + 발음기호 (Datamuse) ── */
-  var POS_KO = {
-    n: '명사', v: '동사', adj: '형용사', adv: '부사',
-    u: '기타', prep: '전치사', conj: '접속사', pron: '대명사',
-    det: '한정사', intj: '감탄사', num: '수사', art: '관사', aux: '조동사'
-  };
-
-  var ARPA_TO_IPA = {
-    AA: 'ɑ', AE: 'æ', AH: 'ʌ', AO: 'ɔ', AW: 'aʊ', AY: 'aɪ', B: 'b', CH: 'tʃ', D: 'd', DH: 'ð',
-    EH: 'e', ER: 'ɜr', EY: 'eɪ', F: 'f', G: 'ɡ', HH: 'h', IH: 'ɪ', IY: 'i', JH: 'dʒ', K: 'k',
-    L: 'l', M: 'm', N: 'n', NG: 'ŋ', OW: 'oʊ', OY: 'ɔɪ', P: 'p', R: 'r', S: 's', SH: 'ʃ', T: 't',
-    TH: 'θ', UH: 'ʊ', UW: 'u', V: 'v', W: 'w', Y: 'j', Z: 'z', ZH: 'ʒ'
-  };
-
-  function arpabetToIpa(pron) {
-    if (!pron) return '';
-    var tokens = String(pron).trim().split(/\s+/);
-    var out = '';
-    for (var i = 0; i < tokens.length; i++) {
-      var m = /^([A-Z]+)([012])?$/.exec(tokens[i]);
-      if (!m) continue;
-      var ph = ARPA_TO_IPA[m[1]];
-      if (!ph) continue;
-      var stress = m[2];
-      if (m[1] === 'AH' && stress === '0') ph = 'ə';
-      if (m[1] === 'ER' && stress === '0') ph = 'ər';
-      if (stress === '1') out += 'ˈ';
-      else if (stress === '2') out += 'ˌ';
-      out += ph;
-    }
-    return out ? '/' + out + '/' : '';
-  }
-
-  function cleanDefinition(def) {
-    var s = String(def || '').replace(/\s+/g, ' ').trim();
-    if (s.length > 240) s = s.slice(0, 237).replace(/\s+\S*$/, '') + '…';
-    return s;
-  }
-
-  function parseDatamuse(data) {
-    var entry = Array.isArray(data) ? data[0] : null;
-    if (!entry) return { defs: [], pron: '' };
-    var defs = [];
-    var list = Array.isArray(entry.defs) ? entry.defs : [];
-    for (var i = 0; i < list.length && defs.length < 3; i++) {
-      var raw = String(list[i] || '');
-      var tab = raw.indexOf('\t');
-      var pos = tab > 0 ? raw.slice(0, tab).trim() : '';
-      var text = cleanDefinition(tab > 0 ? raw.slice(tab + 1) : raw);
-      if (!text) continue;
-      // 같은 정의가 반복되는 경우를 거른다
-      var dup = defs.some(function (d) { return d.text === text; });
-      if (dup) continue;
-      defs.push({ pos: POS_KO[pos] || pos || '', text: text });
-    }
-    var pron = '';
-    if (Array.isArray(entry.tags)) {
-      for (var j = 0; j < entry.tags.length; j++) {
-        if (typeof entry.tags[j] === 'string' && entry.tags[j].indexOf('pron:') === 0) {
-          pron = entry.tags[j].slice(5).trim();
-          break;
-        }
-      }
-    }
-    return { defs: defs, pron: pron };
-  }
-
-  function fetchDatamuse(word) {
-    var w = normalize(word).replace(/[^a-z'\- ]/g, '');
-    if (!w) return Promise.resolve({ defs: [], pron: '' });
-    var url = 'https://api.datamuse.com/words?sp=' + encodeURIComponent(w) + '&md=dr&max=1';
-    return fetchJson(url, 8000).then(function (data) {
-      var entry = Array.isArray(data) ? data[0] : null;
-      // 정확히 같은 단어의 결과만 쓴다 (비슷한 철자 단어의 정의가 섞이지 않게)
-      if (entry && entry.word && normalize(entry.word) !== w) return { defs: [], pron: '' };
-      return parseDatamuse(data);
-    });
-  }
-
-  /* 단어 조회: { ko, defs:[{pos,text}], ipa, pron } */
+  /* 단어 조회: { ko } */
   function lookupWord(word) {
     var key = 'w:' + normalize(word);
     var cached = cacheGet(key);
-    if (cached) return Promise.resolve(cached);
+    if (cached && cached.ko) return Promise.resolve({ ko: cached.ko });
 
-    return Promise.allSettled([translate(word), fetchDatamuse(word)]).then(function (results) {
-      var ko = results[0].status === 'fulfilled' ? results[0].value : '';
-      var dm = results[1].status === 'fulfilled' ? results[1].value : { defs: [], pron: '' };
-      if (!ko && !dm.defs.length) throw new Error('lookup failed');
-
-      var result = {
-        ko: ko,
-        defs: dm.defs,
-        ipa: arpabetToIpa(dm.pron),
-        pron: dm.pron || ''
-      };
-      // 소유격/복수형이라 정의가 없으면 기본형으로 한 번 더 정의를 찾아 본다
-      if (!result.defs.length) {
-        var base = normalize(word).replace(/['’]s$/, '').replace(/s$/, '');
-        if (base && base !== normalize(word) && base.length > 2) {
-          return fetchDatamuse(base).then(function (baseDm) {
-            if (baseDm.defs.length) { result.defs = baseDm.defs; if (!result.ipa && baseDm.pron) { result.ipa = arpabetToIpa(baseDm.pron); result.pron = baseDm.pron; } }
-            result.baseForm = base;
-            cacheSet(key, result);
-            return result;
-          }, function () {
-            cacheSet(key, result);
-            return result;
-          });
-        }
-      }
+    return translate(word).then(function (ko) {
+      var result = { ko: ko };
       cacheSet(key, result);
       return result;
     });
   }
 
-  var PHRASE_LIMIT = 1000;
-
-  /* 구간 조회: { ko, truncated } */
-  function lookupPhrase(text) {
+  /* 구간·문장 조회: { ko, truncated } */
+  function lookupText(text) {
     var full = String(text || '').replace(/\s+/g, ' ').trim();
     var truncated = full.length > PHRASE_LIMIT;
     var q = truncated ? full.slice(0, PHRASE_LIMIT) : full;
     var key = 'p:' + normalize(q);
     var cached = cacheGet(key);
-    if (cached) return Promise.resolve({ ko: cached.ko, truncated: truncated });
+    if (cached && cached.ko) return Promise.resolve({ ko: cached.ko, truncated: truncated });
 
     return translate(q).then(function (ko) {
       cacheSet(key, { ko: ko });
@@ -268,9 +162,8 @@
 
   window.ReaderDict = {
     lookupWord: lookupWord,
-    lookupPhrase: lookupPhrase,
+    lookupText: lookupText,
     speak: speak,
-    normalize: normalize,
-    arpabetToIpa: arpabetToIpa
+    normalize: normalize
   };
 })();

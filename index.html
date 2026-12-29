@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&display=swap">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=2">
 </head>
 <body>
   <a class="skip-link" href="#main">본문으로 건너뛰기</a>
@@ -46,7 +46,7 @@
     <section class="view home" id="viewHome" aria-label="시작 화면">
       <div class="home-sheet">
         <h1 class="home-title">영어 원서,<br>손끝으로 읽기</h1>
-        <p class="home-desc">PDF나 실물 책 사진을 올리면 모든 단어에 펜 밑줄이 그어져요. 단어를 누르면 뜻이 나오고, 첫 단어를 누른 뒤 다른 단어를 누르면 그 사이 구간이 해석돼요.</p>
+        <p class="home-desc">PDF나 실물 책 사진을 올리면 모든 단어에 펜 밑줄이 그어져요. 단어를 누르면 뜻이, 문장 끝의 ‘해석’을 누르면 문장 전체 해석이, 첫 단어에 이어 다른 단어를 누르면 그 사이 구간 해석이 나와요.</p>
 
         <div class="home-actions">
           <button type="button" class="btn btn-primary btn-big" id="pdfBtn">
@@ -84,15 +84,19 @@
           </li>
           <li>
             <span class="guide-num" aria-hidden="true">2</span>
-            <div><strong>밑줄 친 단어 누르기</strong><p>단어를 누르면 한국어 뜻, 영어 정의, 발음이 아래에서 올라와요. 마음에 들면 보관함에 저장하세요.</p></div>
+            <div><strong>밑줄 친 단어 누르기</strong><p>단어를 누르면 아래 작은 카드에 한국어 뜻이 떠요. 카드의 ‘이 문장 해석’을 누르면 그 단어가 들어 있는 문장 전체가 해석되고, 발음 듣기와 저장도 카드 안에서 해요.</p></div>
           </li>
           <li>
             <span class="guide-num" aria-hidden="true">3</span>
-            <div><strong>첫 단어에 이어 다른 단어 누르기</strong><p>첫 단어를 누른 상태에서 다른 단어를 누르면 두 단어 사이 구간이 노랗게 칠해지고 해석이 나와요.</p></div>
+            <div><strong>문장 끝 ‘해석’ 누르기</strong><p>문장이 끝나는 곳마다 붙어 있는 ‘해석’을 누르면 그 문장 전체가 한국어로 해석돼요. 문장은 저장하거나 발음으로 들을 수도 있어요.</p></div>
           </li>
           <li>
             <span class="guide-num" aria-hidden="true">4</span>
-            <div><strong>보관함에서 복습</strong><p>저장한 단어와 구간을 플래시카드로 하나씩 넘기며 외워요.</p></div>
+            <div><strong>첫 단어에 이어 다른 단어 누르기</strong><p>첫 단어를 누른 뒤 다른 단어를 누르면 두 단어 사이 구간이 노랗게 칠해지고 해석이 나와요. × 를 누르면 선택이 풀려요.</p></div>
+          </li>
+          <li>
+            <span class="guide-num" aria-hidden="true">5</span>
+            <div><strong>보관함에서 복습</strong><p>저장한 단어·문장·구간을 플래시카드로 하나씩 넘기며 외워요.</p></div>
           </li>
         </ol>
       </div>
@@ -134,7 +138,7 @@
         <button type="button" class="btn btn-ghost pager-btn" id="nextBottom">다음 쪽 ›</button>
       </div>
 
-      <p class="reader-hint" id="readerHint">밑줄 친 단어를 누르면 뜻이 나와요. 첫 단어를 누른 뒤 다른 단어를 누르면 그 사이 구간이 해석돼요.</p>
+      <p class="reader-hint" id="readerHint">밑줄 친 단어 → 뜻 · 문장 끝 ‘해석’ → 문장 전체 해석 · 첫 단어에 이어 다른 단어 → 그 사이 구간 해석</p>
     </section>
 
     <!-- 보관함 -->
@@ -152,6 +156,7 @@
         <div class="chips" role="group" aria-label="종류로 거르기">
           <button type="button" class="chip" data-filter="all" aria-pressed="true">전체 <span class="n" id="chipNall">0</span></button>
           <button type="button" class="chip" data-filter="word" aria-pressed="false">단어 <span class="n" id="chipNword">0</span></button>
+          <button type="button" class="chip" data-filter="sentence" aria-pressed="false">문장 <span class="n" id="chipNsentence">0</span></button>
           <button type="button" class="chip" data-filter="phrase" aria-pressed="false">구간 <span class="n" id="chipNphrase">0</span></button>
         </div>
       </div>
@@ -164,7 +169,7 @@
           <path d="M25.5 22.5h13M25.5 29h9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" opacity=".55"/>
         </svg>
         <h2 id="libEmptyTitle">아직 보관함이 비어 있어요</h2>
-        <p id="libEmptyText">읽다가 밑줄 친 단어를 누르고 ‘보관함에 저장’을 누르면 여기에 모여요.</p>
+        <p id="libEmptyText">읽다가 밑줄 친 단어·문장·구간을 저장하면 여기에 모여요.</p>
         <button type="button" class="btn btn-primary" id="libEmptyGo">원서 읽으러 가기</button>
       </div>
     </section>
@@ -186,9 +191,7 @@
           <span class="fc-source" id="fcSource"></span>
           <span class="fc-divider" id="fcDivider" hidden></span>
           <span class="fc-answer" id="fcAnswer" hidden>
-            <span class="fc-ipa" id="fcIpa" hidden></span>
             <span class="fc-ko" id="fcKo"></span>
-            <span class="fc-defs" id="fcDefs" hidden></span>
           </span>
           <span class="fc-hint" id="fcHint">카드를 눌러 뜻 보기</span>
         </button>
@@ -216,7 +219,7 @@
   </main>
 
   <!-- 단어/구간 뜻 시트 -->
-  <aside class="sheet" id="sheet" role="dialog" aria-hidden="true" aria-label="뜻 보기">
+  <aside class="sheet" id="sheet" role="dialog" aria-hidden="true" aria-label="뜻과 해석">
     <div class="sheet-head">
       <div class="sheet-grip" aria-hidden="true"></div>
       <button type="button" class="icon-btn sheet-close" id="sheetClose" aria-label="선택 해제하고 닫기" title="닫기 (Esc)">
@@ -232,8 +235,8 @@
     <div class="noscript">이 앱은 자바스크립트가 필요해요. 브라우저 설정에서 자바스크립트를 허용한 뒤 다시 열어 주세요.</div>
   </noscript>
 
-  <script src="js/dict.js"></script>
-  <script src="js/ocr.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/dict.js?v=2"></script>
+  <script src="js/ocr.js?v=2"></script>
+  <script src="js/app.js?v=2"></script>
 </body>
 </html>

@@ -23,7 +23,10 @@
 
   var ICONS = {
     speaker: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M15.5 9a4.4 4.4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
-    trash: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    trash: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    bookmark: '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M6 3.5h12a1 1 0 0 1 1 1V21l-7-4.4L5 21V4.5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>',
+    bookmarkOn: '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M6 3.5h12a1 1 0 0 1 1 1V21l-7-4.4L5 21V4.5a1 1 0 0 1 1-1z" fill="currentColor" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>',
+    arrowRight: '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
   };
 
   /* ── 작은 도우미 ── */
@@ -95,7 +98,8 @@
     view: 'home',
     doc: null,          // { kind, title, pageCount, current, pdf?, pages?, cache }
     pageData: null,     // { paragraphs, baseOffsets, plainText }
-    words: [],          // [{ index, text, start, end }]
+    words: [],          // [{ index, text, start, end, sent }]
+    sentences: [],      // [{ index, text, start, end, para }]
     sel: null,          // { anchor, focus }
     sheetToken: 0,
     pageToken: 0,
@@ -145,7 +149,7 @@
       var arr = raw ? JSON.parse(raw) : [];
       if (!Array.isArray(arr)) return [];
       return arr.filter(function (x) {
-        return x && typeof x === 'object' && x.id && typeof x.text === 'string' && (x.type === 'word' || x.type === 'phrase');
+        return x && typeof x === 'object' && x.id && typeof x.text === 'string' && (x.type === 'word' || x.type === 'phrase' || x.type === 'sentence');
       });
     } catch (e) { return []; }
   }
@@ -174,8 +178,6 @@
       type: data.type,
       text: String(data.text).slice(0, 1500),
       ko: data.ko || '',
-      defs: Array.isArray(data.defs) ? data.defs : [],
-      ipa: data.ipa || '',
       source: data.source || '',
       createdAt: new Date().toISOString()
     };
@@ -212,15 +214,20 @@
 
   function updateLibCounts() {
     var total = library.length;
-    var words = 0;
-    for (var i = 0; i < library.length; i++) if (library[i].type === 'word') words++;
-    var phrases = total - words;
+    var words = 0, sentences = 0, phrases = 0;
+    for (var i = 0; i < library.length; i++) {
+      var t = library[i].type;
+      if (t === 'word') words++;
+      else if (t === 'sentence') sentences++;
+      else phrases++;
+    }
     var badge = $('#libCount');
     badge.textContent = String(total);
     badge.hidden = total === 0;
     $('#libTotal').textContent = total ? total + '개' : '';
     $('#chipNall').textContent = String(total);
     $('#chipNword').textContent = String(words);
+    $('#chipNsentence').textContent = String(sentences);
     $('#chipNphrase').textContent = String(phrases);
     $('#startReview').disabled = total === 0;
   }
@@ -580,6 +587,76 @@
   var WORD_SOURCE = '[A-Za-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u00FF]+(?:[\\u2019\'\\-][A-Za-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u00FF]+)*';
   var NON_WORD_CHAR = /[^\sA-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u00FF]/;
 
+  /* 문단을 문장 경계(. ! ? …)로 나눈다. 반환값은 문단 안 글자 위치(0부터) */
+  function findSentenceSpans(para) {
+    var spans = [];
+    var n = para.length;
+    var i = 0;
+    while (i < n) {
+      while (i < n && /\s/.test(para[i])) i++;
+      if (i >= n) break;
+      var start = i;
+      var end = n;
+      while (i < n) {
+        var ch = para[i];
+        if (ch === '.' || ch === '!' || ch === '?' || ch === '\u2026') {
+          var j = i + 1;
+          while (j < n && '.!?\u2026'.indexOf(para[j]) !== -1) j++;
+          while (j < n && /["'\u201d\u2019)\]]/.test(para[j])) j++;
+          end = j;
+          i = j;
+          break;
+        }
+        i++;
+      }
+      spans.push({ start: start, end: end });
+    }
+    return spans;
+  }
+
+  /* 문단의 [from, to) 글자들을 단어 버튼과 글자 노드로 붙인다 */
+  function appendSentenceText(p, para, base, from, to, sentIndex) {
+    var re = new RegExp(WORD_SOURCE, 'g');
+    var chunk = para.slice(from, to);
+    var last = 0;
+    var m;
+    while ((m = re.exec(chunk))) {
+      var between = chunk.slice(last, m.index);
+      var prefix = '';
+      if (between) {
+        var lead = /["'“‘(\[{]+$/.exec(between);
+        if (lead) {
+          var beforeLead = between.slice(0, between.length - lead[0].length);
+          if (beforeLead === '' || /\s$/.test(beforeLead)) {
+            prefix = lead[0];
+            between = beforeLead;
+          }
+        }
+        if (between) p.appendChild(document.createTextNode(between));
+      }
+      var startPos = from + m.index;
+      var endPos = from + m.index + m[0].length;
+      while (endPos < to && NON_WORD_CHAR.test(para[endPos])) endPos++;
+      var suffix = para.slice(from + m.index + m[0].length, endPos);
+      var idx = state.words.length;
+      state.words.push({
+        index: idx,
+        text: m[0],
+        start: base + startPos,
+        end: base + endPos,
+        sent: sentIndex
+      });
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'w';
+      b.dataset.i = String(idx);
+      b.textContent = prefix + m[0] + suffix;
+      p.appendChild(b);
+      last = endPos - from;
+    }
+    if (last < chunk.length) p.appendChild(document.createTextNode(chunk.slice(last)));
+  }
+
   function renderPageText(pageData) {
     $('#pageStatus').hidden = true;
     $('#paper').setAttribute('aria-busy', 'false');
@@ -587,6 +664,7 @@
     host.innerHTML = '';
     state.pageData = pageData;
     state.words = [];
+    state.sentences = [];
     state.sel = null;
 
     for (var pi = 0; pi < pageData.paragraphs.length; pi++) {
@@ -594,43 +672,38 @@
       var base = pageData.baseOffsets[pi];
       var p = document.createElement('p');
       p.className = 'para';
-      var re = new RegExp(WORD_SOURCE, 'g');
-      var last = 0;
-      var m;
-      while ((m = re.exec(para))) {
-        var between = para.slice(last, m.index);
-        var prefix = '';
-        if (between) {
-          var lead = /["'“‘(\[{]+$/.exec(between);
-          if (lead) {
-            var beforeLead = between.slice(0, between.length - lead[0].length);
-            if (beforeLead === '' || /\s$/.test(beforeLead)) {
-              prefix = lead[0];
-              between = beforeLead;
-            }
-          }
-          if (between) p.appendChild(document.createTextNode(between));
+      var spans = findSentenceSpans(para);
+      var cursor = 0;
+      for (var si = 0; si < spans.length; si++) {
+        var sp = spans[si];
+        if (sp.start > cursor) p.appendChild(document.createTextNode(para.slice(cursor, sp.start)));
+        var sentText = para.slice(sp.start, sp.end).trim();
+        if (!/[A-Za-z]/.test(sentText)) {
+          // 영문 글자가 없는 조각은 문장으로 세지 않고 그대로 붙인다
+          if (sp.end > sp.start) p.appendChild(document.createTextNode(para.slice(sp.start, sp.end)));
+          cursor = sp.end;
+          continue;
         }
-        var startPos = m.index;
-        var endPos = m.index + m[0].length;
-        while (endPos < para.length && NON_WORD_CHAR.test(para[endPos])) endPos++;
-        var suffix = para.slice(m.index + m[0].length, endPos);
-        var idx = state.words.length;
-        state.words.push({
-          index: idx,
-          text: m[0],
-          start: base + startPos,
-          end: base + endPos
+        var sentIdx = state.sentences.length;
+        state.sentences.push({
+          index: sentIdx,
+          text: sentText,
+          start: base + sp.start,
+          end: base + sp.end,
+          para: pi
         });
-        var b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'w';
-        b.dataset.i = String(idx);
-        b.textContent = prefix + m[0] + suffix;
-        p.appendChild(b);
-        last = endPos;
+        appendSentenceText(p, para, base, sp.start, sp.end, sentIdx);
+        var chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 's-btn';
+        chip.dataset.s = String(sentIdx);
+        chip.setAttribute('aria-label', '이 문장 해석');
+        chip.title = '이 문장 해석';
+        chip.textContent = '해석';
+        p.appendChild(chip);
+        cursor = sp.end;
       }
-      if (last < para.length) p.appendChild(document.createTextNode(para.slice(last)));
+      if (cursor < para.length) p.appendChild(document.createTextNode(para.slice(cursor)));
       host.appendChild(p);
     }
   }
@@ -688,6 +761,8 @@
     var s = $('#sheet');
     s.classList.add('open');
     s.setAttribute('aria-hidden', 'false');
+    // 실제 시트 높이를 CSS 변수에 넣어 본문 아래 여백을 시트 높이에 맞춘다
+    document.documentElement.style.setProperty('--sheet-live-h', s.offsetHeight + 'px');
     // 시트가 열린 동안에는 본문 아래에 시트 높이만큼 여백을 두어,
     // 선택한 단어를 시트 위로 스크롤해 올릴 수 있게 한다 (짧은 페이지에서도 구간 선택 가능).
     document.body.classList.add('sheet-open');
@@ -761,16 +836,20 @@
   }
 
   function openWordSheet(idx) {
-    var word = state.words[idx].text;
+    var wordObj = state.words[idx];
+    if (!wordObj) return;
+    var word = wordObj.text;
+    var sentIdx = wordObj.sent;
     var token = ++state.sheetToken;
     var body = $('#sheetBody');
     body.innerHTML = '';
     body.scrollTop = 0;
-    body.appendChild(h('div', { class: 'sheet-kicker', text: '단어' }));
-    body.appendChild(h('h2', { class: 'sheet-word', text: word }));
-    var pronBox = h('div', { class: 'sheet-pron' });
-    body.appendChild(pronBox);
-    var content = h('div', { class: 'sheet-content' });
+    var row = h('div', { class: 'mini-row' });
+    row.appendChild(h('h2', { class: 'mini-word', text: word }));
+    var tools = h('div', { class: 'mini-tools' });
+    row.appendChild(tools);
+    body.appendChild(row);
+    var content = h('div', { class: 'mini-content' });
     body.appendChild(content);
     appendLoading(content, '뜻을 찾고 있어요…');
     openSheet();
@@ -778,7 +857,7 @@
 
     ReaderDict.lookupWord(word).then(function (data) {
       if (token !== state.sheetToken) return;
-      renderWordSheet(pronBox, content, word, data);
+      renderWordSheet(tools, content, word, sentIdx, data);
     }, function () {
       if (token !== state.sheetToken) return;
       renderSheetError(content, function () {
@@ -787,57 +866,51 @@
     });
   }
 
-  function renderWordSheet(pronBox, content, word, data) {
-    pronBox.innerHTML = '';
-    if (data.ipa) pronBox.appendChild(h('span', { class: 'ipa', text: data.ipa }));
-    pronBox.appendChild(h('button', {
+  function renderWordSheet(tools, content, word, sentIdx, data) {
+    tools.innerHTML = '';
+    var savedNow = !!findSaved('word', word);
+    tools.appendChild(h('button', {
       type: 'button',
-      class: 'speak-btn',
+      class: 'mini-btn mini-icon',
+      'aria-label': '발음 듣기',
+      title: '발음 듣기',
       onclick: function () { speakOrToast(word); }
-    }, icon('speaker'), '발음 듣기'));
+    }, icon('speaker')));
 
-    content.innerHTML = '';
-    content.appendChild(h('div', { class: 'sheet-label', text: '뜻' }));
-    content.appendChild(h('div', { class: 'sheet-ko', text: data.ko || '한국어 뜻을 찾지 못했어요' }));
-
-    if (data.defs && data.defs.length) {
-      content.appendChild(h('div', { class: 'sheet-label', text: '영어 정의' }));
-      var ul = h('ul', { class: 'sheet-defs' });
-      data.defs.forEach(function (d) {
-        var li = document.createElement('li');
-        if (d.pos) li.appendChild(h('span', { class: 'pos', text: d.pos }));
-        li.appendChild(document.createTextNode(d.text));
-        ul.appendChild(li);
-      });
-      content.appendChild(ul);
-    }
-
-    var saved = !!findSaved('word', word);
     var saveBtn = h('button', {
       type: 'button',
-      class: 'btn btn-primary' + (saved ? ' saved' : ''),
-      text: saved ? '✓ 보관함에 저장됨' : '보관함에 저장'
+      class: 'mini-btn mini-save' + (savedNow ? ' saved' : ''),
+      'aria-label': savedNow ? '보관함에 저장됨' : '보관함에 저장',
+      title: '보관함에 저장'
     });
+    function paintSave(saved) {
+      saveBtn.innerHTML = '';
+      saveBtn.appendChild(icon(saved ? 'bookmarkOn' : 'bookmark'));
+      saveBtn.appendChild(h('span', { text: saved ? '저장됨' : '저장' }));
+      saveBtn.classList.toggle('saved', saved);
+      saveBtn.setAttribute('aria-label', saved ? '보관함에 저장됨' : '보관함에 저장');
+    }
+    paintSave(savedNow);
     saveBtn.addEventListener('click', function () {
       if (findSaved('word', word)) { showToast('이미 보관함에 있어요'); return; }
-      var item = saveItem({
-        type: 'word',
-        text: word,
-        ko: data.ko || '',
-        defs: data.defs || [],
-        ipa: data.ipa || '',
-        source: sourceLabel()
-      });
+      var item = saveItem({ type: 'word', text: word, ko: data.ko || '', source: sourceLabel() });
       if (!item) { showToast('이미 보관함에 있어요'); return; }
-      saveBtn.classList.add('saved');
-      saveBtn.textContent = '✓ 보관함에 저장됨';
+      paintSave(true);
       showToast('보관함에 저장했어요');
     });
-    content.appendChild(h('div', { class: 'sheet-actions' }, saveBtn));
-    content.appendChild(h('p', {
-      class: 'sheet-note',
-      text: '다른 단어를 누르면 그 단어까지 이어서 구간 해석이 돼요. × 를 누르면 선택이 풀려요.'
-    }));
+    tools.appendChild(saveBtn);
+
+    content.innerHTML = '';
+    content.appendChild(h('div', { class: 'mini-ko', text: data.ko || '한국어 뜻을 찾지 못했어요' }));
+    if (typeof sentIdx === 'number' && state.sentences && state.sentences[sentIdx]) {
+      content.appendChild(h('div', { class: 'mini-actions' },
+        h('button', {
+          type: 'button',
+          class: 'mini-sentence-btn',
+          onclick: function () { openSentenceSheet(sentIdx); }
+        }, '이 문장 해석', icon('arrowRight'))
+      ));
+    }
     ensureSelectionVisibleSoon();
   }
 
@@ -864,7 +937,7 @@
     openSheet();
     ensureSelectionVisibleSoon();
 
-    ReaderDict.lookupPhrase(raw).then(function (data) {
+    ReaderDict.lookupText(raw).then(function (data) {
       if (token !== state.sheetToken) return;
       renderRangeSheet(content, raw, data);
     }, function () {
@@ -879,33 +952,88 @@
     content.innerHTML = '';
     content.appendChild(h('div', { class: 'sheet-label', text: '해석' }));
     content.appendChild(h('div', { class: 'sheet-ko', text: data.ko || '해석을 찾지 못했어요' }));
+    content.appendChild(buildTextActions({
+      type: 'phrase',
+      text: raw,
+      ko: data.ko || '',
+      saveLabel: '구간 저장',
+      savedToast: '구간을 보관함에 저장했어요',
+      truncated: !!data.truncated,
+      truncNote: '구간이 길어 앞부분만 해석했어요.'
+    }));
+    ensureSelectionVisibleSoon();
+  }
 
-    var saved = !!findSaved('phrase', raw);
+  /* 구간·문장 시트의 발음/저장 버튼 묶음 */
+  function buildTextActions(opts) {
+    var wrap = h('div', {});
+    var savedNow = !!findSaved(opts.type, opts.text);
     var speakBtn = h('button', {
       type: 'button',
-      class: 'btn btn-ghost',
-      onclick: function () { speakOrToast(raw); }
-    }, icon('speaker'), '발음 듣기');
+      class: 'btn btn-ghost sheet-icon-btn',
+      'aria-label': '발음 듣기',
+      title: '발음 듣기',
+      onclick: function () { speakOrToast(opts.text); }
+    }, icon('speaker'));
     var saveBtn = h('button', {
       type: 'button',
-      class: 'btn btn-primary' + (saved ? ' saved' : ''),
-      text: saved ? '✓ 보관함에 저장됨' : '구간 저장'
+      class: 'btn btn-primary sheet-save' + (savedNow ? ' saved' : ''),
+      text: savedNow ? '✓ 보관함에 저장됨' : opts.saveLabel
     });
     saveBtn.addEventListener('click', function () {
-      if (findSaved('phrase', raw)) { showToast('이미 보관함에 있어요'); return; }
-      var item = saveItem({ type: 'phrase', text: raw, ko: data.ko || '', source: sourceLabel() });
+      if (findSaved(opts.type, opts.text)) { showToast('이미 보관함에 있어요'); return; }
+      var item = saveItem({ type: opts.type, text: opts.text, ko: opts.ko, source: sourceLabel() });
       if (!item) { showToast('이미 보관함에 있어요'); return; }
       saveBtn.classList.add('saved');
       saveBtn.textContent = '✓ 보관함에 저장됨';
-      showToast('구간을 보관함에 저장했어요');
+      showToast(opts.savedToast);
     });
-    content.appendChild(h('div', { class: 'sheet-actions' }, speakBtn, saveBtn));
-    if (data.truncated) {
-      content.appendChild(h('p', { class: 'sheet-note', text: '구간이 길어 앞부분만 해석했어요.' }));
+    wrap.appendChild(h('div', { class: 'sheet-actions' }, speakBtn, saveBtn));
+    if (opts.truncated) {
+      wrap.appendChild(h('p', { class: 'sheet-note', text: opts.truncNote || '내용이 길어 앞부분만 해석했어요.' }));
     }
-    content.appendChild(h('p', {
-      class: 'sheet-note',
-      text: '다른 단어를 누르면 그 단어부터 새로 선택돼요. × 를 누르면 선택이 풀려요.'
+    return wrap;
+  }
+
+  function openSentenceSheet(sentIdx) {
+    var sent = state.sentences && state.sentences[sentIdx];
+    if (!sent) return;
+    var raw = sent.text.replace(/\s+/g, ' ').trim();
+    var token = ++state.sheetToken;
+    var body = $('#sheetBody');
+    body.innerHTML = '';
+    body.scrollTop = 0;
+    body.appendChild(h('div', { class: 'sheet-kicker', text: '문장 해석' }));
+    body.appendChild(h('blockquote', { class: 'sheet-quote', text: '“' + raw + '”' }));
+    var content = h('div', { class: 'sheet-content' });
+    body.appendChild(content);
+    appendLoading(content, '문장을 해석하고 있어요…');
+    openSheet();
+    ensureSelectionVisibleSoon();
+
+    ReaderDict.lookupText(raw).then(function (data) {
+      if (token !== state.sheetToken) return;
+      renderSentenceSheet(content, raw, data);
+    }, function () {
+      if (token !== state.sheetToken) return;
+      renderSheetError(content, function () {
+        if (state.view === 'reader' && state.sentences && state.sentences[sentIdx]) openSentenceSheet(sentIdx);
+      });
+    });
+  }
+
+  function renderSentenceSheet(content, raw, data) {
+    content.innerHTML = '';
+    content.appendChild(h('div', { class: 'sheet-label', text: '해석' }));
+    content.appendChild(h('div', { class: 'sheet-ko', text: data.ko || '해석을 찾지 못했어요' }));
+    content.appendChild(buildTextActions({
+      type: 'sentence',
+      text: raw,
+      ko: data.ko || '',
+      saveLabel: '문장 저장',
+      savedToast: '문장을 보관함에 저장했어요',
+      truncated: !!data.truncated,
+      truncNote: '문장이 길어 앞부분만 해석했어요.'
     }));
     ensureSelectionVisibleSoon();
   }
@@ -920,7 +1048,7 @@
     if (library.length === 0) {
       empty.hidden = false;
       $('#libEmptyTitle').textContent = '아직 보관함이 비어 있어요';
-      $('#libEmptyText').textContent = '읽다가 밑줄 친 단어를 누르고 ‘보관함에 저장’을 누르면 여기에 모여요.';
+      $('#libEmptyText').textContent = '읽다가 밑줄 친 단어·문장·구간을 저장하면 여기에 모여요.';
       $('#libEmptyGo').hidden = false;
       return;
     }
@@ -929,8 +1057,7 @@
     var items = library.filter(function (it) {
       if (state.libFilter !== 'all' && it.type !== state.libFilter) return false;
       if (!q) return true;
-      var hay = it.text + ' ' + (it.ko || '') + ' ' + (it.ipa || '') + ' ' +
-        (it.defs || []).map(function (d) { return d.text; }).join(' ') + ' ' + (it.source || '');
+      var hay = it.text + ' ' + (it.ko || '') + ' ' + (it.source || '');
       return hay.toLowerCase().indexOf(q) !== -1;
     });
 
@@ -945,16 +1072,21 @@
     items.forEach(function (it) { list.appendChild(buildLibItem(it)); });
   }
 
+  function typeLabel(type) {
+    if (type === 'word') return '단어';
+    if (type === 'sentence') return '문장';
+    return '구간';
+  }
+
   function buildLibItem(item) {
+    var type = (item.type === 'word' || item.type === 'sentence') ? item.type : 'phrase';
     var top = h('div', { class: 'lib-item-top' },
-      h('span', { class: 'lib-type ' + item.type, text: item.type === 'word' ? '단어' : '구간' }),
+      h('span', { class: 'lib-type ' + type, text: typeLabel(type) }),
       h('span', { class: 'lib-source', text: item.source || '' })
     );
     var children = [top];
-    children.push(h('div', { class: 'lib-item-text' + (item.type === 'phrase' ? ' phrase' : ''), text: item.text }));
-    if (item.type === 'word' && item.ipa) children.push(h('div', { class: 'lib-item-ipa', text: item.ipa }));
+    children.push(h('div', { class: 'lib-item-text' + (type === 'word' ? '' : ' phrase'), text: item.text }));
     children.push(h('div', { class: 'lib-item-ko', text: item.ko || '뜻을 찾지 못했어요' }));
-    if (item.defs && item.defs.length) children.push(h('div', { class: 'lib-item-def', text: item.defs[0].text }));
     children.push(h('div', { class: 'lib-item-actions' },
       h('button', {
         type: 'button',
@@ -1005,22 +1137,13 @@
     $('#reviewProgressFill').style.width = Math.round((r.index / r.queue.length) * 100) + '%';
 
     var fcType = $('#fcType');
-    fcType.textContent = item.type === 'word' ? '단어' : '구간';
-    fcType.className = 'fc-type ' + item.type;
+    fcType.textContent = typeLabel(item.type);
+    fcType.className = 'fc-type ' + ((item.type === 'word' || item.type === 'sentence') ? item.type : 'phrase');
     var fcText = $('#fcText');
     fcText.textContent = item.text;
-    fcText.className = 'fc-text' + (item.type === 'phrase' ? ' phrase' : '');
+    fcText.className = 'fc-text' + (item.type === 'word' ? '' : ' phrase');
     $('#fcSource').textContent = item.source || '';
-    $('#fcIpa').textContent = item.ipa || '';
-    $('#fcIpa').hidden = !item.ipa;
     $('#fcKo').textContent = item.ko || '뜻을 찾지 못했어요';
-    var defsEl = $('#fcDefs');
-    if (item.defs && item.defs.length) {
-      defsEl.textContent = item.defs[0].text;
-      defsEl.hidden = false;
-    } else {
-      defsEl.hidden = true;
-    }
     $('#fcDivider').hidden = true;
     $('#fcAnswer').hidden = true;
     $('#fcHint').hidden = false;
@@ -1150,7 +1273,18 @@
     $('#nextBottom').addEventListener('click', function () { goPage(1); });
 
     $('#pageText').addEventListener('click', function (e) {
-      var w = e.target.closest ? e.target.closest('.w') : null;
+      var t = e.target;
+      if (!t || !t.closest) return;
+      var sBtn = t.closest('.s-btn');
+      if (sBtn) {
+        var si = parseInt(sBtn.dataset.s, 10);
+        if (!isNaN(si)) {
+          clearSelection();
+          openSentenceSheet(si);
+        }
+        return;
+      }
+      var w = t.closest('.w');
       if (!w) return;
       var idx = parseInt(w.dataset.i, 10);
       if (!isNaN(idx)) onWordTap(idx);
@@ -1159,7 +1293,12 @@
     document.addEventListener('click', function (e) {
       var s = $('#sheet');
       if (!s.classList.contains('open')) return;
-      if (e.target.closest && (e.target.closest('#sheet') || e.target.closest('.w'))) return;
+      // 시트 안 버튼을 눌러 시트 내용이 통째로 바뀌면 e.target이 DOM에서 떨어져 나가므로,
+      // 클릭이 시작된 경로(composedPath)로 시트 안 클릭인지 판단한다
+      var path = (typeof e.composedPath === 'function') ? e.composedPath() : [];
+      if (path.length && path.indexOf(s) !== -1) return;
+      var t = e.target;
+      if (t && t.closest && (t.closest('#sheet') || t.closest('.w') || t.closest('.s-btn'))) return;
       closeSheet();
     });
     $('#sheetClose').addEventListener('click', function () { closeSheet(); });
@@ -1232,6 +1371,17 @@
     updateLibCounts();
     setView('home', { top: true });
     preloadEngines();
+    if (typeof ResizeObserver === 'function') {
+      try {
+        var sheetEl = $('#sheet');
+        var ro = new ResizeObserver(function () {
+          if (document.body.classList.contains('sheet-open')) {
+            document.documentElement.style.setProperty('--sheet-live-h', sheetEl.offsetHeight + 'px');
+          }
+        });
+        ro.observe(sheetEl);
+      } catch (e) { /* 무시 */ }
+    }
     if ('speechSynthesis' in window) {
       try { window.speechSynthesis.getVoices(); } catch (e) { /* 무시 */ }
     }
