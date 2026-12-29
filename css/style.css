@@ -427,6 +427,12 @@ button { color: inherit; }
 /* ───────── 읽기 화면 ───────── */
 .reader { padding: 0 0 70px; }
 
+/* 시트가 열리면 본문 끝에 시트 높이만큼 여백을 주어 선택 단어를 시트 위로 올린다 */
+body.sheet-open .reader { padding-bottom: calc(min(66vh, 560px) + 72px); }
+@media (max-width: 640px) {
+  body.sheet-open .reader { padding-bottom: calc(min(70vh, 560px) + 72px); }
+}
+
 .reader-head {
   position: sticky;
   top: calc(var(--topbar-h) + env(safe-area-inset-top));

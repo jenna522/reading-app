@@ -688,6 +688,9 @@
     var s = $('#sheet');
     s.classList.add('open');
     s.setAttribute('aria-hidden', 'false');
+    // 시트가 열린 동안에는 본문 아래에 시트 높이만큼 여백을 두어,
+    // 선택한 단어를 시트 위로 스크롤해 올릴 수 있게 한다 (짧은 페이지에서도 구간 선택 가능).
+    document.body.classList.add('sheet-open');
   }
 
   function closeSheet(opts) {
@@ -697,6 +700,7 @@
     var wasOpen = s.classList.contains('open');
     s.classList.remove('open');
     s.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('sheet-open');
     if (opts.clearSel !== false) clearSelection();
     if (wasOpen || !opts.silent) {
       setTimeout(function () {
@@ -1151,9 +1155,12 @@
       var idx = parseInt(w.dataset.i, 10);
       if (!isNaN(idx)) onWordTap(idx);
     });
-    $('#paper').addEventListener('click', function (e) {
-      if (e.target.closest && (e.target.closest('.w') || e.target.closest('.page-status'))) return;
-      if ($('#sheet').classList.contains('open')) closeSheet();
+    // 시트 밖(본문 빈 곳, 안내 문구 등)을 누르면 선택을 풀고 시트를 닫는다
+    document.addEventListener('click', function (e) {
+      var s = $('#sheet');
+      if (!s.classList.contains('open')) return;
+      if (e.target.closest && (e.target.closest('#sheet') || e.target.closest('.w'))) return;
+      closeSheet();
     });
     $('#sheetClose').addEventListener('click', function () { closeSheet(); });
     $('#statusRetry').addEventListener('click', function () {
@@ -1213,7 +1220,7 @@
         if (!r.flipped) { e.preventDefault(); flipReviewCard(); }
         return;
       }
-      if (r.flipped && !onButton) {
+      if (r.flipped) {
         if (e.key === '1' || e.key === 'ArrowLeft') { e.preventDefault(); answerReview(false); }
         else if (e.key === '2' || e.key === 'ArrowRight') { e.preventDefault(); answerReview(true); }
       }

@@ -137,12 +137,14 @@
   }
 
   function ocrImageBlob(blob, onStatus, timeoutMs) {
-    return getWorker().then(function (worker) {
-      currentLogger = onStatus ? function (m) {
-        var info = mapTessProgress(m);
-        if (info) onStatus({ phase: info.phase, ratio: info.ratio });
-      } : null;
+    // 엔진/데이터를 처음 내려받는 단계(core·lang·init)부터 진행률을 받으려면
+    // 작업자를 만들기 전에 로거를 달아 두어야 한다.
+    currentLogger = onStatus ? function (m) {
+      var info = mapTessProgress(m);
+      if (info) onStatus({ phase: info.phase, ratio: info.ratio });
+    } : null;
 
+    return getWorker().then(function (worker) {
       var timedOut = false;
       var timer = null;
       var recognition = worker.recognize(blob);
@@ -155,11 +157,9 @@
 
       return Promise.race([recognition, guard]).then(function (res) {
         clearTimeout(timer);
-        currentLogger = null;
         return (res && res.data && typeof res.data.text === 'string') ? res.data.text : '';
       }, function (err) {
         clearTimeout(timer);
-        currentLogger = null;
         if (timedOut) {
           resetWorker();
           throw makeErr('ocr-timeout', 'ocr timeout');
@@ -168,6 +168,12 @@
         resetWorker();
         throw (err && err.code) ? err : makeErr('ocr', (err && err.message) || 'ocr failed');
       });
+    }).then(function (text) {
+      currentLogger = null;
+      return text;
+    }, function (err) {
+      currentLogger = null;
+      throw err;
     });
   }
 
